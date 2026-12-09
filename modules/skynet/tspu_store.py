@@ -151,9 +151,11 @@ def checker_report(snapshot):
     title = "<b>Xray Checker · VPN-серверы</b>"
     try:
         data = json.loads(snapshot)
-        rows = data["servers"]
+        # hiddenServers - профили, которые сайт не показывает (обратный VPN),
+        # но API отдаёт для мониторинга. Старый API этого поля не знает.
+        rows = data["servers"] + data.get("hiddenServers", [])
         checked = datetime.fromisoformat(data["checkedAt"].replace("Z", "+00:00"))
-        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        if not all(isinstance(r, dict) for r in rows):
             raise TypeError
     except (AttributeError, KeyError, TypeError, ValueError):
         return f"⚪ {title} — нет данных от Checker"
