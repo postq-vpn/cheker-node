@@ -29,14 +29,6 @@ ensure_root() {
     fi
 }
 
-ensure_cmd() {
-    local bin="$1"
-    if ! command -v "$bin" >/dev/null 2>&1; then
-        log_error "Нужна утилита '$bin', но её нет в PATH. Установи и повтори."
-        exit 1
-    fi
-}
-
 write_runtime_files() {
     local domain="$1"
     local node_port="$2"

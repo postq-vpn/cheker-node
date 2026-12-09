@@ -36,11 +36,6 @@ source "${SCRIPT_DIR}/modules/skynet/db.sh"
 source "${SCRIPT_DIR}/modules/skynet/executor.sh"
 source "${SCRIPT_DIR}/modules/core/self_update.sh"
 
-_skynet_is_local_newer() {
-    # Возвращает 0, если локальная версия ($1) новее удаленной ($2)
-    _self_update_is_remote_newer "$2" "$1"
-}
-
 # ============================================================ #
 #                ДЕЙСТВИЯ МЕНЮ SKYNET                          #
 # ============================================================ #

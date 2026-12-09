@@ -214,14 +214,6 @@ pop_trap() {
     fi
 }
 
-# Стандартный обработчик для подменю (возврат назад)
-trap_return() {
-    printf "\n%b%s%b\n" "${C_YELLOW}" "Возвращаемся назад..." "${C_RESET}"
-    # Используем возврат каретки или просто break в циклах меню
-    # Но так как trap выполняется асинхронно, лучше всего просто сбросить ввод
-    # В большинстве случаев в меню используется read, который вернет код > 128
-}
-
 enable_graceful_ctrlc() {
     # Trap just sets a flag. The caller must check _LAST_CTRLC_SIGNALED
     push_trap 'printf "\n"; _LAST_CTRLC_SIGNALED=1;'
@@ -230,8 +222,6 @@ enable_graceful_ctrlc() {
 disable_graceful_ctrlc() {
     pop_trap
 }
-
-
 
 # --- Ввод данных ---
 
@@ -426,47 +416,6 @@ validate_port() {
 }
 
 # ============================================================ #
-# ==      ГЛОБАЛЬНЫЙ БЕЛЫЙ СПИСОК: ХЕЛПЕР ДЛЯ МОДУЛЕЙ       == #
-# ============================================================ #
-# API Глобального Белого Списка (Global Whitelist)
-#
-# Файл: /etc/reshala/global-whitelist.txt
-# Менеджер: modules/security/whitelist_manager.sh
-#
-# Доступные функции (после source whitelist_manager.sh):
-#
-#   global_whitelist_get_ips    — Получить массив IP (stdout)
-#     mapfile -t ips < <(global_whitelist_get_ips)
-#
-#   global_whitelist_count      — Количество IP (stdout)
-#     local count=$(global_whitelist_count)
-#
-#   global_whitelist_add_ip IP "Комментарий" — Добавить + синхронизировать
-#     global_whitelist_add_ip "1.2.3.4" "Мой сервер"
-#
-#   global_whitelist_remove_ip IP — Удалить + синхронизировать
-#     global_whitelist_remove_ip "1.2.3.4"
-#
-#   global_whitelist_sync_all   — Принудительная полная синхронизация
-#
-#   global_whitelist_offer "module_name" — Предложить пользователю
-#     if global_whitelist_offer "my_module"; then
-#         # Пользователь выбрал глобальный список
-#     fi
-#
-# Проверка доступности API:
-#   if command -v global_whitelist_get_ips &>/dev/null; then ...
-#
-# Хелпер для загрузки менеджера:
-global_whitelist_manager_load() {
-    local manager_path="$SCRIPT_DIR/modules/security/whitelist_manager.sh"
-    if [[ -f "$manager_path" ]]; then
-        source "$manager_path"
-        return 0
-    fi
-    return 1
-}
-# ============================================================ #
 
 # Валидация IP или CIDR
 validate_ip_or_cidr() {
@@ -531,7 +480,6 @@ ensure_package() {
 # поэтому всё, что пользователь меняет, лежит отдельно: значения отсюда
 # перекрывают умолчания из config/reshala.conf.
 RESHALA_SETTINGS_FILE="/etc/reshala/settings.conf"
-RESHALA_UPDATER_CONF="/etc/reshala/updater.conf"
 # Не в /etc/reshala: бэкап сам копирует этот каталог и вложил бы в себя
 # все предыдущие архивы.
 RESHALA_BACKUP_DIR="/var/backups/reshala/security"
@@ -621,13 +569,6 @@ set_env_var() {
         run_cmd sed -i "s|^${key}=.*|${key}=\"${value}\"|" "$RESHALA_ENV_FILE"
     else
         echo "${key}=\"${value}\"" | run_cmd tee -a "$RESHALA_ENV_FILE" >/dev/null
-    fi
-}
-
-get_env_var() {
-    local key="$1"
-    if [ -f "$RESHALA_ENV_FILE" ]; then
-        grep "^${key}=" "$RESHALA_ENV_FILE" 2>/dev/null | cut -d'=' -f2- | sed 's/"//g'
     fi
 }
 

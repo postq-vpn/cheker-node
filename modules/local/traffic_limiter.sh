@@ -62,7 +62,7 @@ show_traffic_limiter_menu() {
         echo -e "  1. Ядро:         $(uname -a)"
         echo -e "  2. Дистрибутив:  $(cat /etc/os-release | grep PRETTY_NAME | cut -d'"' -f2)"
         echo -e "  3. Статус BTF:   $(ls -l /sys/kernel/btf/vmlinux 2>/dev/null | awk '{print $1, $9}' || echo 'не найден')"
-        echo -e "  4. Конфиг BPF:   $((zgrep CONFIG_BPF /proc/config.gz 2>/dev/null || grep CONFIG_BPF /boot/config-$(uname -r) 2>/dev/null) | grep -E 'CONFIG_BPF_SYSCALL|CONFIG_NET_CLS_BPF' | xargs echo || echo 'недоступен')"
+        echo -e "  4. Конфиг BPF:   $( (zgrep CONFIG_BPF /proc/config.gz 2>/dev/null || grep CONFIG_BPF "/boot/config-$(uname -r)" 2>/dev/null) | grep -E 'CONFIG_BPF_SYSCALL|CONFIG_NET_CLS_BPF' | xargs echo || echo 'недоступен')"
         echo -e "  5. Сетевой стек: $(ip -br link | head -n 3 | xargs echo)..."
         echo -e "  ${C_CYAN}══════════════════════════════════════════════════════════════${C_RESET}"
         echo
@@ -400,49 +400,6 @@ _tl_delete_rule_wizard() {
             --rules-file "${TL_CONFIG_DIR}/rules.json" \
             delete --rule-id "${rule_id}"
     fi
-}
-
-_tl_ensure_engine_ready() {
-    # 1. Проверяем, запущен ли сервис и есть ли карты
-    if ! systemctl is-active --quiet "${TL_SERVICE_NAME}" || [ ! -d "${TL_BPF_PIN_DIR}/maps" ]; then
-        echo -e "\n  ${C_RED}╔════════════════════════════════════════════════════════════╗${C_RESET}"
-        echo -e "  ${C_RED}║ 🔥 ОБНАРУЖЕН СТАРЫЙ ДВИЖОК ИЛИ СБОЙ ИНИЦИАЛИЗАЦИИ!       ║${C_RESET}"
-        echo -e "  ${C_RED}╠════════════════════════════════════════════════════════════╣${C_RESET}"
-        echo -e "  ${C_WHITE}║ Старые правила шейпинга будут удалены.                     ║${C_RESET}"
-        echo -e "  ${C_WHITE}║ Выполняю миграцию на новый eBPF движок...                  ║${C_RESET}"
-        echo -e "  ${C_RED}╚════════════════════════════════════════════════════════════╝${C_RESET}\n"
-        
-        sleep 2
-        
-        # 2. Очистка старья
-        _tl_cleanup_old_system
-        
-        # 3. Подготовка и запуск
-        _tl_ensure_ebpf_deps || return 1
-        _tl_compile_bpf || return 1
-        
-        _tl_generate_ebpf_service_file > "${TL_SERVICE_PATH}"
-        systemctl daemon-reload
-        systemctl enable --now "${TL_SERVICE_NAME}"
-        
-        # Ожидание появления РЕАЛЬНОГО BPF-файла карты (не просто директории!).
-        # mkdir создаёт /maps до запуска bpftool, поэтому проверять директорию — недостаточно.
-        local timeout=15
-        while [ ! -e "${TL_BPF_PIN_DIR}/maps/config_map" ] && [ $timeout -gt 0 ]; do
-            sleep 1; ((timeout--))
-        done
-
-        if [ ! -e "${TL_BPF_PIN_DIR}/maps/config_map" ]; then
-             err "❌ Ошибка: eBPF движок не запустился (config_map не создан)."
-             err "   Проверьте: journalctl -u ${TL_SERVICE_NAME} --no-pager -n 30"
-             if uname -r | grep -qi xanmod; then
-                 warn "Обнаружено xanmod ядро. Попробуй: apt install linux-tools-xanmod linux-cloud-tools-xanmod"
-             fi
-             return 1
-        fi
-        ok "Миграция завершена! Новый движок активен."
-    fi
-    return 0
 }
 
 _tl_apply_limit_ebpf_wizard() {

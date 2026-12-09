@@ -1860,7 +1860,7 @@ _f2b_jail_submenu() {
             if [[ ${#log_paths[@]} -gt 1 ]]; then
                 printf_description "Файлы логов:"
                 for path in "${log_paths[@]}"; do
-                    printf "             • %b%b\n" "${C_CYAN}${path}${C_RESET}"
+                    printf "             • %b\n" "${C_CYAN}${path}${C_RESET}"
                 done
             else
                 printf_description "Файл лога: ${C_CYAN}$current_log${C_RESET}"

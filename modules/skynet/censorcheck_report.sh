@@ -167,7 +167,7 @@ _skynet_censorcheck_html_escape() {
 # не мусор, так их назвал пользователь) - поэтому обрезаем пробелы только
 # по КРАЯМ каждого элемента (последствия старого мусора вида "a, b"), а не
 # вычищаем их из строки целиком, как это можно делать с именами файлов
-# (см. ENABLED_WIDGETS в modules/ui/widget_manager.sh, где пробелов в
+# (см. ENABLED_WIDGETS в config/reshala.conf, где пробелов в
 # именах не бывает в принципе).
 _skynet_tspu_csv_items() {
     local csv="$1" item
@@ -1777,7 +1777,7 @@ _skynet_censorcheck_probe_set_menu() {
 
 # Какие серверы флота участвуют в проверке ТСПУ. Исключённые хранятся в
 # TSPU_EXCLUDED_SERVERS (настройки, см. set_config_var) как список имён через запятую -
-# тот же приём, что ENABLED_WIDGETS в modules/ui/widget_manager.sh. Привязка
+# тот же приём, что ENABLED_WIDGETS в config/reshala.conf. Привязка
 # идёт по имени сервера (уникальный ключ в базе флота).
 _skynet_censorcheck_servers_menu() {
     while true; do

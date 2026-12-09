@@ -8,7 +8,7 @@
 #  ( РОДИТЕЛЬ | КЛАВИША | НАЗВАНИЕ | ФУНКЦИЯ | ПОРЯДОК | ГРУППА | ОПИСАНИЕ )
 # @menu.manifest
 #
-# @item( main | 4 | 🔧 Сервисное меню ${C_YELLOW}(Обновления, сеть, тесты)${C_RESET} | show_maintenance_menu | 20 | 2 | Обновление системы, тюнинг сети и тесты производительности. )
+# @item( main | 3 | ⚙️  Система ${C_YELLOW}(обновления, сеть, тесты, логи, очистка)${C_RESET} | show_maintenance_menu | 20 | 2 | Обслуживание сервера: обновления, сеть, тесты, логи и очистка. )
 #
 # @item( local_care | 1 | 🔄 Обновить систему | _run_system_update | 10 | 1 | Запускает 'apt update && upgrade' с лечением EOL-ошибок. )
 # @item( local_care | 2 | 🚀 Оптимизация сети (BBR + CAKE) | _apply_bbr | 20 | 1 | Применяет BBR + CAKE для максимальной производительности. )
@@ -288,7 +288,7 @@ _ensure_speedtest_ok() {
 _run_remote_bench() {
     local url="$1" script
     echo "Загрузка скрипта..."
-    if ! script=$(wget -qO- "$url") || [[ -z "$script" || "$script" == "<"* ]]; then
+    if ! script=$(curl -fsSL --max-time 60 "$url") || [[ -z "$script" || "$script" == "<"* ]]; then
         err "Не удалось скачать скрипт: ${url}"
         wait_for_enter
         return 1
@@ -369,8 +369,8 @@ show_maintenance_menu() {
     while true;
     do
         clear
-        menu_header "🔧 Сервисное обслуживание"
-        printf_description "Обновление системы, тюнинг сети и тесты производительности."
+        menu_header "⚙️  Система"
+        printf_description "Обслуживание сервера: обновления, сеть, тесты, логи и очистка."
         echo ""
 
         render_menu_items "local_care"

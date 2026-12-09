@@ -18,9 +18,6 @@ _migrate_legacy_data() {
     if [[ -f "${old_dir}/config/reshala.conf" && ! -f "$RESHALA_SETTINGS_FILE" ]]; then
         _config_import_from "${old_dir}/config/reshala.conf" "${new_dir}/config/reshala.conf" || return 1
     fi
-    if [[ ! -f "$RESHALA_UPDATER_CONF" ]] && grep -qv '^#' "${old_dir}/config/updater.conf" 2>/dev/null; then
-        cp "${old_dir}/config/updater.conf" "$RESHALA_UPDATER_CONF" || return 1
-    fi
     if [[ -d "${old_dir}/modules/security/backups" ]]; then
         # chmod после cp: "cp -a каталог/." переносит и права самого каталога.
         mkdir -p "$RESHALA_BACKUP_DIR" \
