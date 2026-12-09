@@ -20,7 +20,11 @@ SUBPAGE_VERSION=""
 WEB_SERVER="Не определён"
 
 # Флаг, чтобы не пересканировать Remnawave/бота на каждом кадре дашборда
-REMNA_STATE_SCANNED=0
+# Когда состояние собиралось в последний раз (секунды epoch). Модуль
+# подключается один раз за запуск, поэтому кэш живёт между перерисовками
+# дашборда, а TTL даёт увидеть новые контейнеры без перезапуска Решалы.
+_REMNA_STATE_TS=${_REMNA_STATE_TS:-0}
+REMNA_STATE_TTL=${REMNA_STATE_TTL:-120}
 
 # НИЖЕ — портированная логика из старого install_reshala.sh
 
@@ -104,7 +108,7 @@ _state_get_panel_version_from_logs() {
         esac
 
         local logs
-        logs=$(run_cmd docker logs "$name" 2>/dev/null | tr -d '\0' | tail -n 150)
+        logs=$(run_cmd docker logs --tail 150 "$name" 2>/dev/null | tr -d '\0')
         local panel_ver
         # Берём САМУЮ ПОСЛЕДНЮЮ запись о версии бэкенда
         panel_ver=$(echo "$logs" | grep -oE 'Remnawave Backend v[0-9.]*' | tail -n 1 | sed 's/Remnawave Backend v//')
@@ -157,10 +161,12 @@ _state_get_docker_version() {
 
 # Главная функция сканирования состояния Remnawave / бота / веб-сервера
 scan_remnawave_state() {
-    # Если уже сканировали за текущий запуск, просто возвращаем кэшированные значения
-    if [[ ${REMNA_STATE_SCANNED:-0} -eq 1 ]]; then
+    # docker logs/exec по каждому контейнеру стоят секунды - не чаще раза в TTL.
+    local now; printf -v now '%(%s)T' -1
+    if (( now - _REMNA_STATE_TS < REMNA_STATE_TTL )); then
         return
     fi
+    _REMNA_STATE_TS=$now
 
     SERVER_TYPE="Чистый сервер"
     PANEL_VERSION=""
@@ -229,7 +235,7 @@ scan_remnawave_state() {
         local raw_n_ver; raw_n_ver=$(_state_get_node_version_from_logs "$node_container")
         NODE_VERSION=$(_state_clean_version "$raw_n_ver")
         local raw_sub_ver
-        raw_sub_ver=$(run_cmd docker logs "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
+        raw_sub_ver=$(run_cmd docker logs --tail 2000 "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
         SUBPAGE_VERSION=$(_state_clean_version "${raw_sub_ver:-latest}")
 
     elif [ $is_panel -eq 1 ] && [ $is_node -eq 1 ]; then
@@ -246,7 +252,7 @@ scan_remnawave_state() {
         local raw_p_ver; raw_p_ver=$(_state_get_panel_version_from_logs)
         PANEL_VERSION=$(_state_clean_version "$raw_p_ver")
         local raw_sub_ver
-        raw_sub_ver=$(run_cmd docker logs "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
+        raw_sub_ver=$(run_cmd docker logs --tail 2000 "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
         SUBPAGE_VERSION=$(_state_clean_version "${raw_sub_ver:-latest}")
 
     elif [ $is_panel -eq 1 ]; then
@@ -259,7 +265,7 @@ scan_remnawave_state() {
         SERVER_TYPE="Sub-page и Нода"
         PANEL_NODE_PATH=$(run_cmd docker inspect --format='{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$subpage_container" 2>/dev/null)
         local raw_sub_ver
-        raw_sub_ver=$(run_cmd docker logs "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
+        raw_sub_ver=$(run_cmd docker logs --tail 2000 "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
         SUBPAGE_VERSION=$(_state_clean_version "${raw_sub_ver:-latest}")
         local raw_n_ver; raw_n_ver=$(_state_get_node_version_from_logs "$node_container")
         NODE_VERSION=$(_state_clean_version "$raw_n_ver")
@@ -268,7 +274,7 @@ scan_remnawave_state() {
         SERVER_TYPE="Sub-page подписки"
         PANEL_NODE_PATH=$(run_cmd docker inspect --format='{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$subpage_container" 2>/dev/null)
         local raw_sub_ver
-        raw_sub_ver=$(run_cmd docker logs "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
+        raw_sub_ver=$(run_cmd docker logs --tail 2000 "$subpage_container" 2>/dev/null | tr -d '\0' | grep -oE 'Remnawave Subscription Page v[0-9.]*' | tail -n 1 | sed 's/Remnawave Subscription Page v//')
         SUBPAGE_VERSION=$(_state_clean_version "${raw_sub_ver:-latest}")
 
     elif [ $is_node -eq 1 ]; then
@@ -282,9 +288,6 @@ scan_remnawave_state() {
     else
         SERVER_TYPE="Чистый сервер"
     fi
-
-    # Помечаем, что картина мира по Remnawave/боту собрана и её можно переиспользовать
-    REMNA_STATE_SCANNED=1
 
     if echo "$container_names" | grep -q "^remnawave_bot$"; then
         BOT_DETECTED=1

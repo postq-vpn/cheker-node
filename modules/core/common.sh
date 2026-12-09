@@ -188,7 +188,7 @@ run_cmd() {
 }
 
 # --- Обработка Ctrl+C (Trap Stack) ---
-declare -a TRAP_STACK
+declare -ga TRAP_STACK
 declare -g _LAST_CTRLC_SIGNALED=0 # Global flag to indicate Ctrl+C was pressed
 
 push_trap() {

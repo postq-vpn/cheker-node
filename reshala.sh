@@ -92,24 +92,30 @@ _reshala_uninstall_wrapper() {
 #                     ГЛАВНАЯ ЛОГИКА                           #
 # ============================================================ #
 
-# Универсальный загрузчик и запускатор модулей
+# Универсальный загрузчик и запускатор модулей. Модуль подключается один раз
+# за запуск: повторный source на каждый вызов обнулял кэши модулей (дашборд
+# заново ходил в ipinfo и читал логи Docker на каждой перерисовке меню).
+declare -gA _RESHALA_LOADED_MODULES=()
 run_module() {
     local module_name="$1"
     shift
     local module_path="${SCRIPT_DIR}/modules/${module_name}.sh"
 
-    if [ -f "$module_path" ]; then
-        source "$module_path"
-        # Если функция существует в загруженном файле, вызываем ее
-        if command -v "$1" &>/dev/null; then
-            "$@"
-        else
-            log "Ошибка вызова: функция '$1' не найдена в модуле '${module_name}'."
-            printf_error "Ошибка: функция '$1' не найдена в модуле '${module_name}'."
+    if [[ -z "${_RESHALA_LOADED_MODULES[$module_name]:-}" ]]; then
+        if [[ ! -f "$module_path" ]]; then
+            log "Критическая ошибка: модуль '${module_name}' не найден."
+            printf_error "Модуль '${module_name}' отсутствует. Установка повреждена."
+            return 1
         fi
+        source "$module_path"
+        _RESHALA_LOADED_MODULES[$module_name]=1
+    fi
+
+    if command -v "$1" &>/dev/null; then
+        "$@"
     else
-        log "Критическая ошибка: модуль '${module_name}' не найден."
-        printf_error "Модуль '${module_name}' отсутствует. Установка повреждена."
+        log "Ошибка вызова: функция '$1' не найдена в модуле '${module_name}'."
+        printf_error "Ошибка: функция '$1' не найдена в модуле '${module_name}'."
     fi
 }
 
@@ -120,17 +126,20 @@ show_main_menu() {
 
     while true; do
         run_module ui/dashboard show
-        
+        run_module core/self_update load_update_state
+
+        # Проверка миграций - раз за кадр, а не дважды (каждая - ufw status).
+        local pending_mig=0
+        if command -v get_pending_migrations_count &>/dev/null; then
+            pending_mig=$(get_pending_migrations_count)
+        fi
+
         if [[ ${UPDATE_AVAILABLE:-0} -eq 1 ]]; then
             printf_critical_warning "ДОСТУПНО ОБНОВЛЕНИЕ! ${VERSION} -> ${LATEST_VERSION}"
         fi
 
-        # Проверка критических миграций (Professional Docker Fix и др.)
-        if command -v get_pending_migrations_count &>/dev/null; then
-            local pending_mig; pending_mig=$(get_pending_migrations_count)
-            if [[ $pending_mig -gt 0 ]]; then
-                printf_critical_warning "🔥 ЕСТЬ КРИТИЧЕСКИЕ ОБНОВЛЕНИЯ БЕЗОПАСНОСТИ ($pending_mig)!"
-            fi
+        if [[ $pending_mig -gt 0 ]]; then
+            printf_critical_warning "🔥 ЕСТЬ КРИТИЧЕСКИЕ ОБНОВЛЕНИЯ БЕЗОПАСНОСТИ ($pending_mig)!"
         fi
         
         printf "\n%s\n\n" "Выберите действие:"
@@ -145,11 +154,8 @@ show_main_menu() {
             printf_menu_option "u" "‼️ ОБНОВИТЬ РЕШАЛУ ‼️" "${C_BOLD}${C_YELLOW}"
         fi
 
-        # Пункт меню для миграций (динамический)
-        if command -v get_pending_migrations_count &>/dev/null; then
-            if [[ $(get_pending_migrations_count) -gt 0 ]]; then
-                printf_menu_option "m" "🚀 ПРИМЕНИТЬ КРИТИЧЕСКИЕ ПАТЧИ 🚀" "${C_BOLD}${C_RED}"
-            fi
+        if [[ $pending_mig -gt 0 ]]; then
+            printf_menu_option "m" "🚀 ПРИМЕНИТЬ КРИТИЧЕСКИЕ ПАТЧИ 🚀" "${C_BOLD}${C_RED}"
         fi
         
         if [ "${SKYNET_MODE:-0}" -eq 1 ]; then
@@ -359,7 +365,9 @@ main() {
     fi
 
     log "Запуск фреймворка Решала ${VERSION}"
-    run_module core/self_update check_for_updates
+    # Проверка обновлений идёт в фоне: меню не ждёт GitHub. Результат
+    # подхватывает load_update_state на следующей перерисовке.
+    run_module core/self_update start_update_check
 
     # Если Решалу обновили или сервер перезагрузили — перемеряем флот. Замер
     # уходит в фон, меню открывается сразу, результат сам появится на дашборде.

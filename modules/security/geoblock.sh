@@ -19,7 +19,7 @@ GEO_RESTORE_SCRIPT="/usr/local/bin/reshala-geoblock-restore.sh"
 GLOBAL_WHITELIST_FILE="/etc/reshala/global-whitelist.txt"
 
 # Полный список стран ISO 3166-1 alpha-2
-declare -A GEO_ALL_COUNTRIES=(
+declare -gA GEO_ALL_COUNTRIES=(
     [AF]="Афганистан" [AL]="Албания" [DZ]="Алжир" [AO]="Ангола" [AR]="Аргентина"
     [AM]="Армения" [AZ]="Азербайджан" [BD]="Бангладеш" [BY]="Беларусь" [BJ]="Бенин"
     [BO]="Боливия" [BR]="Бразилия" [BG]="Болгария" [BF]="Буркина-Фасо" [BI]="Бурунди"

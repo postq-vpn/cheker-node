@@ -22,9 +22,7 @@
 
 [[ "${BASH_SOURCE[0]}" == "${0}" ]] && exit 1 # Защита от прямого запуска
 
-# Подключаем ядро и зависимости
-source "$SCRIPT_DIR/modules/core/common.sh"
-source "$SCRIPT_DIR/modules/core/dependencies.sh"
+# common.sh и dependencies.sh уже загружены reshala.sh.
 source "$SCRIPT_DIR/modules/security/whitelist_manager.sh"
 
 # ============================================================ #

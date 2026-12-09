@@ -200,38 +200,61 @@ _self_update_is_remote_newer() {
     return 1
 }
 
+# Результат фоновой проверки: первая строка - версия на GitHub, дальше -
+# текст последнего коммита ("что нового"). Живёт в /tmp, пока свежий.
+_UPDATE_CHECK_FILE="/tmp/reshala_update_check"
+_UPDATE_CHECK_TTL=3600
+
+# Запускает проверку в фоне, если свежего результата нет. Не блокирует меню.
+start_update_check() {
+    local mtime now
+    printf -v now '%(%s)T' -1
+    mtime=$(stat -c %Y "$_UPDATE_CHECK_FILE" 2>/dev/null || echo 0)
+    (( now - mtime < _UPDATE_CHECK_TTL )) && return 0
+    (
+        check_for_updates
+        local tmp; tmp=$(mktemp "${_UPDATE_CHECK_FILE}.XXXXXX") || exit 0
+        # Пустая версия тоже пишется: сеть недоступна - не дёргаем GitHub
+        # на каждом запуске, повторим через TTL.
+        { printf '%s\n' "${REMOTE_VERSION:-}"; printf '%s' "${LATEST_COMMIT_MESSAGE:-}"; } > "$tmp" \
+            && mv -f "$tmp" "$_UPDATE_CHECK_FILE"
+    ) </dev/null >/dev/null 2>&1 &
+    disown 2>/dev/null || true
+}
+
+# Читает результат фоновой проверки в UPDATE_AVAILABLE/LATEST_*.
+load_update_state() {
+    UPDATE_AVAILABLE=0; LATEST_VERSION=""; LATEST_COMMIT_MESSAGE=""
+    [[ -s "$_UPDATE_CHECK_FILE" ]] || return 0
+    local remote_ver msg
+    { IFS= read -r remote_ver; msg=$(cat); } < "$_UPDATE_CHECK_FILE"
+    if [[ -n "$remote_ver" ]] && _self_update_is_remote_newer "$VERSION" "$remote_ver"; then
+        UPDATE_AVAILABLE=1; LATEST_VERSION="$remote_ver"; LATEST_COMMIT_MESSAGE="$msg"
+    fi
+}
+
 check_for_updates() {
     local remote_version_url="https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${REPO_BRANCH}/reshala.sh?cb=$(date +%s)"
-    local remote_ver
-    remote_ver=$(curl -s -L --connect-timeout 8 --max-time 12 "$remote_version_url" 2>/dev/null \
+    REMOTE_VERSION=$(curl -s -L --connect-timeout 8 --max-time 12 "$remote_version_url" 2>/dev/null \
         | grep 'readonly VERSION=' | head -1 | cut -d'"' -f2)
+    UPDATE_AVAILABLE=0; LATEST_VERSION=""; LATEST_COMMIT_MESSAGE=""
 
-    if [[ -z "$remote_ver" ]]; then
+    if [[ -z "$REMOTE_VERSION" ]]; then
         debug_log "check_for_updates: не удалось получить версию с GitHub (branch=${REPO_BRANCH})"
-        UPDATE_AVAILABLE=0; LATEST_VERSION=""
         return
     fi
+    debug_log "check_for_updates: local=${VERSION} remote=${REMOTE_VERSION}"
+    _self_update_is_remote_newer "$VERSION" "$REMOTE_VERSION" || return 0
 
-    debug_log "check_for_updates: local=${VERSION} remote=${remote_ver}"
+    UPDATE_AVAILABLE=1; LATEST_VERSION="$REMOTE_VERSION"
+    log "[ОБНОВЛЕНИЕ] Доступно: ${VERSION} -> ${REMOTE_VERSION}"
 
-    if _self_update_is_remote_newer "$VERSION" "$remote_ver"; then
-        UPDATE_AVAILABLE=1; LATEST_VERSION="$remote_ver"
-        log "[ОБНОВЛЕНИЕ] Доступно: ${VERSION} -> ${remote_ver}"
-        
-        # Получаем текст последнего коммита (что нового)
-        local commit_api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/commits/${REPO_BRANCH}"
-        local commit_msg
-        commit_msg=$(curl -s -L --connect-timeout 8 --max-time 12 "$commit_api_url" 2>/dev/null \
-            | jq -r 'if type=="array" then .[0].commit.message else .commit.message end' 2>/dev/null)
-        
-        if [[ -n "$commit_msg" && "$commit_msg" != "null" ]]; then
-            LATEST_COMMIT_MESSAGE="$commit_msg"
-        else
-            LATEST_COMMIT_MESSAGE=""
-        fi
-    else
-        UPDATE_AVAILABLE=0; LATEST_VERSION=""; LATEST_COMMIT_MESSAGE=""
-    fi
+    # "Что нового" - заголовок и текст последнего релиза. Последний коммит
+    # для этого не годится: это почти всегда "Bump VERSION to ...".
+    LATEST_COMMIT_MESSAGE=$(curl -s -L --connect-timeout 8 --max-time 12 \
+        "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest" 2>/dev/null \
+        | jq -r 'select(.name != null) | .name + "\n\n" + (.body // "")' 2>/dev/null \
+        | sed -e 's/\*\*//g' -e 's/`//g' -e 's/\r$//')
 }
 
 run_update() {

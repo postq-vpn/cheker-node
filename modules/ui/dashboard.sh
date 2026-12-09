@@ -1,6 +1,4 @@
 #!/bin/bash
-# Подключаем генератор меню, чтобы иметь доступ к его функциям и кэшу
-source "${SCRIPT_DIR}/modules/core/menu_generator.sh"
 
 # ============================================================ #
 # ==             МОДУЛЬ ИНФОРМАЦИОННОЙ ПАНЕЛИ               == #
@@ -221,34 +219,18 @@ DASHBOARD_HOSTER_INFO=""
 # Общий кэш метрик дашборда (легкий TTL, чтобы не дёргать систему при быстрых переходах)
 DASHBOARD_CACHE_TS=0
 
-# Профиль нагрузки дашборда: normal / light / ultra_light
-# Хранится в конфиге через set_config_var "DASHBOARD_LOAD_PROFILE".
-# Если не указан, используем normal.
-DASHBOARD_LOAD_PROFILE=$(get_config_var "DASHBOARD_LOAD_PROFILE")
-if [[ -z "$DASHBOARD_LOAD_PROFILE" ]]; then
-    DASHBOARD_LOAD_PROFILE="normal"
-fi
-
-# Базовые TTL берём из конфига (readonly-константы), если они есть
-local_base_cache_ttl=${DASHBOARD_CACHE_TTL:-25}
-local_base_widget_ttl=${DASHBOARD_WIDGET_CACHE_TTL:-60}
-
-# Множители в зависимости от профиля
-case "$DASHBOARD_LOAD_PROFILE" in
-    light)
-        local_factor=2
-        ;;
-    ultra_light)
-        local_factor=4
-        ;;
-    *)
-        DASHBOARD_LOAD_PROFILE="normal"
-        local_factor=1
-        ;;
-esac
-
-local DASHBOARD_CACHE_TTL_ADJ=$(( local_base_cache_ttl * local_factor ))
-local DASHBOARD_WIDGET_CACHE_TTL_ADJ=$(( local_base_widget_ttl * local_factor ))
+# Профиль нагрузки дашборда (normal / light / ultra_light) читается в
+# _dashboard_ttls на каждой отрисовке: модуль подключается один раз за
+# запуск, а профиль можно сменить в сервисном меню.
+_dashboard_ttls() {
+    local factor=1
+    case "$(get_config_var "DASHBOARD_LOAD_PROFILE")" in
+        light) factor=2 ;;
+        ultra_light) factor=4 ;;
+    esac
+    DASHBOARD_CACHE_TTL_ADJ=$(( ${DASHBOARD_CACHE_TTL:-25} * factor ))
+    DASHBOARD_WIDGET_CACHE_TTL_ADJ=$(( ${DASHBOARD_WIDGET_CACHE_TTL:-60} * factor ))
+}
 
 DASHBOARD_CACHE_OS=""
 DASHBOARD_CACHE_KERNEL=""
@@ -259,6 +241,7 @@ DASHBOARD_CACHE_CPUINFO=""
 DASHBOARD_CACHE_CPULOAD=""
 DASHBOARD_CACHE_RAMVIZ=""
 DASHBOARD_CACHE_DISKRAW=""
+DASHBOARD_CACHE_PING=""
 
 # Кэш для вывода виджетов (через файлы, чтобы не мудрить с eval)
 WIDGET_CACHE_DIR="/tmp/reshala_widgets_cache"
@@ -286,34 +269,37 @@ show() {
     fi
 
     # --- Сбор данных ---
-    local now_ts; now_ts=$(date +%s)
+    local now_ts; printf -v now_ts '%(%s)T' -1
+    _dashboard_ttls
 
     # Если кэш протух или ещё не заполнялся — обновляем метрики
     if (( now_ts - ${DASHBOARD_CACHE_TS:-0} >= ${DASHBOARD_CACHE_TTL_ADJ:-3} )); then
-        DASHBOARD_CACHE_OS=$(_get_os_ver)
-        DASHBOARD_CACHE_KERNEL=$(_get_kernel)
         DASHBOARD_CACHE_UPTIME=$(_get_uptime)
         DASHBOARD_CACHE_USERS=$(_get_active_users)
-        DASHBOARD_CACHE_VIRT=$(_get_virt_type)
-        DASHBOARD_CACHE_CPUINFO=$(_get_cpu_info_clean)
         DASHBOARD_CACHE_CPULOAD=$(_get_cpu_load_visual)
         DASHBOARD_CACHE_RAMVIZ=$(_get_ram_visual)
         DASHBOARD_CACHE_DISKRAW=$(_get_disk_visual)
+        DASHBOARD_CACHE_PING=$(_get_ping_google)
         DASHBOARD_CACHE_TS=$now_ts
     fi
 
-    local os_ver="$DASHBOARD_CACHE_OS"; local kernel="$DASHBOARD_CACHE_KERNEL"
-    local uptime="$DASHBOARD_CACHE_UPTIME"; local users_online="$DASHBOARD_CACHE_USERS"
-    local virt="$DASHBOARD_CACHE_VIRT"
 
     # Сетевую инфу и данные от внешних сервисов кэшируем, чтобы не грузить систему и не ловить rate limit
     if [[ ${DASHBOARD_NET_CACHE_INITIALIZED:-0} -eq 0 ]]; then
         DASHBOARD_IP_ADDR=$(_get_public_ip)
         DASHBOARD_LOCATION=$(_get_location)
         DASHBOARD_HOSTER_INFO=$(_get_hoster_info)
+        # Не меняются за время работы - считаем один раз.
+        DASHBOARD_CACHE_OS=$(_get_os_ver)
+        DASHBOARD_CACHE_KERNEL=$(_get_kernel)
+        DASHBOARD_CACHE_VIRT=$(_get_virt_type)
+        DASHBOARD_CACHE_CPUINFO=$(_get_cpu_info_clean)
         DASHBOARD_NET_CACHE_INITIALIZED=1
     fi
-    local ip_addr="$DASHBOARD_IP_ADDR"; local location="$DASHBOARD_LOCATION"; local ping=$(_get_ping_google)
+    local os_ver="$DASHBOARD_CACHE_OS"; local kernel="$DASHBOARD_CACHE_KERNEL"
+    local uptime="$DASHBOARD_CACHE_UPTIME"; local users_online="$DASHBOARD_CACHE_USERS"
+    local virt="$DASHBOARD_CACHE_VIRT"
+    local ip_addr="$DASHBOARD_IP_ADDR"; local location="$DASHBOARD_LOCATION"; local ping="$DASHBOARD_CACHE_PING"
     local hoster_info="$DASHBOARD_HOSTER_INFO"
 
     local cpu_info="$DASHBOARD_CACHE_CPUINFO"

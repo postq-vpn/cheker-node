@@ -16,17 +16,17 @@
 
 # Флаг, который показывает, было ли уже проведено сканирование.
 # 0 = нет, 1 = да.
-_MENU_SYSTEM_SCANNED=0
+_MENU_SYSTEM_SCANNED=${_MENU_SYSTEM_SCANNED:-0}
 
 # Ассоциативные массивы для хранения полной структуры меню.
 # Ключ - уникальный ID в формате "РОДИТЕЛЬ|КЛАВИША".
-declare -A _MENU_ITEMS_PARENT
-declare -A _MENU_ITEMS_KEY
-declare -A _MENU_ITEMS_TITLE
-declare -A _MENU_ITEMS_ACTION
-declare -A _MENU_ITEMS_ORDER
-declare -A _MENU_ITEMS_GROUP
-declare -A _MENU_ITEMS_DESC
+declare -gA _MENU_ITEMS_PARENT
+declare -gA _MENU_ITEMS_KEY
+declare -gA _MENU_ITEMS_TITLE
+declare -gA _MENU_ITEMS_ACTION
+declare -gA _MENU_ITEMS_ORDER
+declare -gA _MENU_ITEMS_GROUP
+declare -gA _MENU_ITEMS_DESC
 
 # ============================================================ #
 #                  СИСТЕМНЫЕ ФУНКЦИИ (ВНУТРЕННИЕ)              #

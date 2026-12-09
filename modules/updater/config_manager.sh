@@ -19,9 +19,9 @@ init_updater_config() {
 
 # Чтение сервисов в массивы
 # Используем глобальные массивы для удобства
-declare -a UPDATER_PATHS=()
-declare -a UPDATER_STRATEGIES=()
-declare -a UPDATER_LABELS=()
+declare -ga UPDATER_PATHS=()
+declare -ga UPDATER_STRATEGIES=()
+declare -ga UPDATER_LABELS=()
 
 load_updater_config() {
     init_updater_config

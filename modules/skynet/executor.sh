@@ -14,9 +14,15 @@
 # поэтому зависимость объявляется здесь явно, а не полагается на чужой source.
 source "${SCRIPT_DIR}/modules/skynet/db.sh"
 
-# Выполнить выбранный плагин Skynet на одном сервере
+# Выполнить выбранный плагин Skynet на одном сервере (интерактивно, с TTY).
 _skynet_run_plugin_on_server() {
-    local plugin="$1" name="$2" user="$3" ip="$4" port="$5" key_path="$6" sudo_pass="${7:-}"
+    _skynet_run_plugin_on_server_with_env "$1" "" "${@:2}"
+}
+
+# То же с дополнительными переменными окружения: env_vars - строка вида
+# "VAR1=val1 VAR2=val2".
+_skynet_run_plugin_on_server_with_env() {
+    local plugin="$1" env_vars="$2" name="$3" user="$4" ip="$5" port="$6" key_path="$7" sudo_pass="${8:-}"
     printf "\n"; warn "--- Сервер: $name ---"
 
     local ssh_opts=(-P "$port" -F /dev/null -o IdentitiesOnly=yes -i "$key_path" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
@@ -40,7 +46,7 @@ _skynet_run_plugin_on_server() {
 
     # Код выхода плагина сохраняем: иначе наружу уйдёт код rm, то есть всегда 0,
     # и вызывающий код посчитает упавший плагин успешным.
-    local run_cmd="bash /tmp/reshala_plugin.sh; rc=\$?; rm -f /tmp/reshala_plugin.sh; exit \$rc"
+    local run_cmd="${env_vars} bash /tmp/reshala_plugin.sh; rc=\$?; rm -f /tmp/reshala_plugin.sh; exit \$rc"
 
     # Если пользователь не root и есть пароль, используем sudo.
     # Пароль передаётся через stdin ssh-канала, а не вклеивается в текст
@@ -60,41 +66,6 @@ _skynet_run_plugin_on_server() {
     fi
 }
 
-# Запуск плагина Skynet на ОДНОМ сервере с дополнительными переменными окружения
-_skynet_run_plugin_on_server_with_env() {
-    local plugin="$1" env_vars="$2" name="$3" user="$4" ip="$5" port="$6" key_path="$7" sudo_pass="${8:-}"
-    printf "\n"; warn "--- Сервер: $name ---"
-
-    local ssh_opts=(-P "$port" -F /dev/null -o IdentitiesOnly=yes -i "$key_path" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
-
-    # Копируем плагин. См. комментарий в _skynet_run_plugin_on_server: при
-    # сбое явно спрашиваем подтверждение fingerprint, а не лечим молча.
-    if ! scp -q "${ssh_opts[@]}" "$plugin" "${user}@${ip}:/tmp/reshala_plugin.sh" < /dev/null; then
-        if ! _skynet_confirm_and_pin_host_key "$ip" "$port"; then
-            err "Пропускаю сервер $name."
-            return 1
-        fi
-        if ! scp -q "${ssh_opts[@]}" "$plugin" "${user}@${ip}:/tmp/reshala_plugin.sh" < /dev/null; then
-            err "Не удалось скопировать плагин на $name (timeout/access)."
-            return 1
-        fi
-    fi
-
-    # env_vars – это строка наподобие "VAR1=val1 VAR2=val2"
-    local run_cmd="${env_vars} bash /tmp/reshala_plugin.sh; rc=\$?; rm -f /tmp/reshala_plugin.sh; exit \$rc"
-
-    # См. комментарии в _skynet_run_plugin_on_server: пароль идёт через stdin
-    # ssh-канала, а явный stdin (</dev/null или heredoc) обязателен на КАЖДОЙ
-    # ветке, иначе ssh съедает fd 0 цикла по флоту и обрывает обработку
-    # после первого сервера.
-    if [[ "$user" != "root" && -n "$sudo_pass" ]]; then
-        local quoted_run_cmd; printf -v quoted_run_cmd '%q' "$run_cmd"
-        ssh -t "${ssh_opts[@]/#-P/-p}" "${user}@${ip}" "sudo -S -p '' bash -c ${quoted_run_cmd}" <<< "$sudo_pass"
-    else
-        ssh -t "${ssh_opts[@]/#-P/-p}" "${user}@${ip}" "$run_cmd" < /dev/null
-    fi
-}
-
 # Запуск плагина Skynet для захвата вывода (без TTY и без лишних сообщений)
 _skynet_run_plugin_for_capture() {
     local plugin="$1"
@@ -105,28 +76,28 @@ _skynet_run_plugin_for_capture() {
     local port="$6"
     local key_path="$7"
     local sudo_pass="${8:-}"
-    local temp_plugin_path="/tmp/reshala_plugin_$$_${RANDOM}"
-
-    # Копируем плагин. Явный stdin (</dev/null) - см. комментарий в
-    # _skynet_run_plugin_on_server: эту функцию тоже вызывают из циклов
-    # `while read ... done < "$FLEET_DATABASE_FILE"` (например, из
-    # ежедневного отчёта CensorCheck), и ssh/scp не должны отжирать fd 0 цикла.
-    if ! scp -q -P "$port" -F /dev/null -o IdentitiesOnly=yes -i "$key_path" -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$plugin" "${user}@${ip}:${temp_plugin_path}" < /dev/null 2>/dev/null; then
-        # Не выводим ошибку, просто возвращаем пустоту, т.к. это может быть простая недоступность хоста
-        return 1
-    fi
-
-    local run_cmd="${env_vars} bash ${temp_plugin_path}; rc=\$?; rm -f ${temp_plugin_path}; exit \$rc"
-
-    # Выполняем и захватываем вывод. Без -t для чистого вывода.
-    # Пароль (если нужен sudo) - через stdin, см. _skynet_run_plugin_on_server.
+    local ssh_opts=(-p "$port" -F /dev/null -o IdentitiesOnly=yes -i "$key_path" -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o BatchMode=yes)
     local output rc
+
     if [[ "$user" != "root" && -n "$sudo_pass" ]]; then
+        # stdin нужен под пароль sudo - плагин везём отдельным scp. Явный
+        # </dev/null: функцию вызывают из циклов `while read ... done <
+        # "$FLEET_DATABASE_FILE"`, и scp не должен съесть fd 0 цикла.
+        local temp_plugin_path="/tmp/reshala_plugin_$$_${RANDOM}"
+        if ! scp -q "${ssh_opts[@]/#-p/-P}" "$plugin" "${user}@${ip}:${temp_plugin_path}" < /dev/null 2>/dev/null; then
+            # Не выводим ошибку: это может быть простая недоступность хоста.
+            return 1
+        fi
+        local run_cmd="${env_vars} bash ${temp_plugin_path}; rc=\$?; rm -f ${temp_plugin_path}; exit \$rc"
         local quoted_run_cmd; printf -v quoted_run_cmd '%q' "$run_cmd"
-        output=$(ssh -p "$port" -F /dev/null -o IdentitiesOnly=yes -i "$key_path" -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o BatchMode=yes "${user}@${ip}" "sudo -S -p '' bash -c ${quoted_run_cmd}" <<< "$sudo_pass" 2>/dev/null)
+        output=$(ssh "${ssh_opts[@]}" "${user}@${ip}" "sudo -S -p '' bash -c ${quoted_run_cmd}" <<< "$sudo_pass" 2>/dev/null)
         rc=$?
     else
-        output=$(ssh -p "$port" -F /dev/null -o IdentitiesOnly=yes -i "$key_path" -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o BatchMode=yes "${user}@${ip}" "$run_cmd" < /dev/null 2>/dev/null)
+        # Одно подключение вместо scp + ssh: плагин идёт через stdin во
+        # временный файл и запускается оттуда. После cat stdin плагина пуст,
+        # как и раньше с </dev/null, - read внутри плагина не съест сам скрипт.
+        local run_cmd="f=\$(mktemp /tmp/reshala_plugin.XXXXXX) && cat > \"\$f\" || exit 255; ${env_vars} bash \"\$f\"; rc=\$?; rm -f \"\$f\"; exit \$rc"
+        output=$(ssh "${ssh_opts[@]}" "${user}@${ip}" "$run_cmd" < "$plugin" 2>/dev/null)
         rc=$?
     fi
 
