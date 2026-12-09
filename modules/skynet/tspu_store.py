@@ -153,7 +153,7 @@ def checker_report(snapshot):
         data = json.loads(snapshot)
         # hiddenServers - профили, которые сайт не показывает (обратный VPN),
         # но API отдаёт для мониторинга. Старый API этого поля не знает.
-        rows = data["servers"] + data.get("hiddenServers", [])
+        rows = data["servers"] + [dict(r, hidden=True) for r in data.get("hiddenServers", [])]
         checked = datetime.fromisoformat(data["checkedAt"].replace("Z", "+00:00"))
         if not all(isinstance(r, dict) for r in rows):
             raise TypeError
@@ -166,8 +166,15 @@ def checker_report(snapshot):
         return f"⚪ {title} — замер устарел ({when})"
 
     def label(row):
+        # Скрытый профиль - по имени: его адрес может совпасть с меткой
+        # видимого сервера (обратный VPN живёт на ru2.postq.space, а "ru2"
+        # на странице - это БС #2).
         sub = row.get("subdomain")
-        text = sub if isinstance(sub, str) and sub else str(row.get("name") or "?")
+        name = re.sub(r"^[\U0001F1E6-\U0001F1FF\s]+", "", str(row.get("name") or "")).strip()
+        if row.get("hidden") and name:
+            text = name
+        else:
+            text = sub if isinstance(sub, str) and sub else (name or "?")
         return html.escape(text, quote=False)
 
     total = len(rows)
