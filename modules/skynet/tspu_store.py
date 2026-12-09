@@ -27,6 +27,7 @@
 # Хранилище прогонов: <store_dir>/runs/<id>.json и <store_dir>/last.json,
 # в истории не больше KEEP_RUNS последних прогонов.
 
+import html
 import re
 import json
 import os
@@ -139,6 +140,59 @@ def checker_label(metrics):
         checked = datetime.fromisoformat(metrics["vpnCheckedAt"])
         label += checked.astimezone(timezone(timedelta(hours=3))).strftime(" · %d.%m %H:%M МСК")
     return label
+
+
+def checker_report(snapshot):
+    """Строка Telegram по всем профилям status.postq.space.
+
+    Флот Решалы, категории и исключения ТСПУ сюда не влияют: Checker сам
+    знает, какие профили проверять, и отчёт должен совпадать с сайтом.
+    """
+    title = "<b>Xray Checker · VPN-серверы</b>"
+    try:
+        data = json.loads(snapshot)
+        rows = data["servers"]
+        checked = datetime.fromisoformat(data["checkedAt"].replace("Z", "+00:00"))
+        if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+            raise TypeError
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return f"⚪ {title} — нет данных от Checker"
+
+    when = checked.astimezone(timezone(timedelta(hours=3))).strftime("%d.%m %H:%M МСК")
+    age = (datetime.now(timezone.utc) - checked).total_seconds()
+    if not 0 <= age <= 900:
+        return f"⚪ {title} — замер устарел ({when})"
+
+    def label(row):
+        sub = row.get("subdomain")
+        text = sub if isinstance(sub, str) and sub else str(row.get("name") or "?")
+        return html.escape(text, quote=False)
+
+    total = len(rows)
+    failed = [label(r) for r in rows if r.get("alive") is False]
+    unknown = [label(r) for r in rows if type(r.get("alive")) is not bool]
+    available = total - len(failed) - len(unknown)
+
+    if not total:
+        return f"⚪ {title} — список профилей пуст"
+    if len(failed) > 3:
+        emoji = "🔴"
+    elif failed:
+        emoji = "🟡"
+    elif unknown:
+        emoji = "⚪"
+    else:
+        emoji = "🟢"
+
+    if available == total:
+        summary = f"все доступны ({total})"
+    else:
+        summary = f"доступны {available} из {total}"
+        if failed:
+            summary += " · не отвечают: " + ", ".join(failed)
+        if unknown:
+            summary += " · без данных: " + ", ".join(unknown)
+    return f"{emoji} {title} — {summary}"
 
 
 def parse_server(tmp_dir, idx):
@@ -334,30 +388,9 @@ def cmd_check(tmp_dir, out_file, probes_file, asn_file, started, target, ip, sni
 def main():
     args = sys.argv[1:]
     if len(args) == 2 and args[0] == "checker-report":
-        servers, _ = _collect(args[1])
-        fleet = [s for s in servers if s["category"] != "infra" and "metrics" in s]
-        if fleet:
-            statuses = [s["metrics"]["vpn"] for s in fleet]
-            available = statuses.count("AVAILABLE")
-            failed = statuses.count("FAILED")
-            unknown = len(fleet) - available - failed
-            if failed > 3:
-                emoji = "🔴"
-            elif failed:
-                emoji = "🟡"
-            elif unknown:
-                emoji = "⚪"
-            else:
-                emoji = "🟢"
-            if available == len(fleet):
-                summary = "все доступны"
-            elif unknown == len(fleet):
-                summary = "нет свежих данных"
-            else:
-                summary = f"доступны {available} из {len(fleet)}"
-                if unknown:
-                    summary += f" · без данных: {unknown}"
-            print(f"{emoji} <b>Xray Checker · VPN-серверы</b> — {summary}")
+        snapshot = os.path.join(args[1], ".vpn-status")
+        if os.path.isfile(snapshot):
+            print(checker_report(_read(snapshot)))
         return 0
     if len(args) == 2 and args[0] == "checker-one":
         server = parse_server(args[1], 1)
