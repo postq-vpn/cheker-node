@@ -38,6 +38,18 @@ def build(root):
     start = code.index("    # Install random template instead of default HTML")
     end = code.index("    # Install management script", start)
     code = code[:start] + '    create_dir_safe "$HTML_DIR" || return 1\n    local installed_template="None (empty directory)"\n\n' + code[end:]
+    function("template_command", "    echo \"HTML templates are disabled.\"")
+    replace("\ninstall_command() {\n    check_running_as_root", "\ninstall_command() {\n    check_running_as_root\n    if [[ -e /opt/caddy || -e /opt/nginx-selfsteal ]] ||\n        docker container inspect caddy-selfsteal >/dev/null 2>&1 ||\n        docker container inspect nginx-selfsteal >/dev/null 2>&1; then\n        log_error \"Existing installation detected; reinstall is disabled.\"\n        return 1\n    fi\n    docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 || {\n        log_error \"Install and start Docker Compose first.\"\n        return 1\n    }")
+    replace("# Main execution\ncase \"$COMMAND\" in", "# Reshala standalone entry: Caddy only; no upstream network access.\nif [[ \"$WEB_SERVER\" != caddy || \"$COMMAND\" == template ]]; then\n    log_error \"Only Caddy without HTML templates is supported.\"\n    exit 1\nfi\nWEB_SERVER_EXPLICIT=true\ncase \"$COMMAND\" in\n    install|up|down|restart|uninstall|reissue-cert|reissue|recert|renew-ssl|edit|clean-logs|menu|\"\")\n        mkdir -p /run/lock\n        exec 9>/run/lock/reshala-selfsteal.lock\n        flock -n 9 || { log_error \"Another Selfsteal operation is running.\"; exit 1; }\n        ;;\nesac\n# Main execution\ncase \"$COMMAND\" in")
+    replace("        # Caddy doesn't support proxy_protocol", "        # Caddy accepts PROXY protocol v1")
+    replace("        echo -e \"${CYAN}     - xver: 0${NC}\"", "        echo -e \"${CYAN}     - xver: 1${NC}\"")
+    replace("        xver_value=0", "        xver_value=1")
+    replace("2. Xray Reality forwards traffic directly (xver: 0)", "2. Xray Reality forwards traffic via PROXY protocol (xver: 1)")
+    replace("xver: 0${NC} - no proxy_protocol (Caddy requires xver: 0)", "xver: 1${NC} - PROXY protocol v1")
+    replace("    echo -e \"${GRAY}   • Change template: $APP_NAME template${NC}\"\n", "    : # HTML templates disabled\n")
+    replace("    echo -e \"${GRAY}   • Customize HTML content in: $HTML_DIR${NC}\"\n", "    : # HTML templates disabled\n")
+    replace("        echo -e \"   ${WHITE}6)${NC} 🎨 Website templates\"\n", "        : # HTML templates disabled\n")
+    replace("                    echo -e \"${BLUE}💡 Tip: Use option 6 to customize website templates${NC}\"\n", "                    : # HTML templates disabled\n")
     return code
 
 if __name__ == "__main__":

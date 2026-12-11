@@ -27,5 +27,6 @@ bash -n "$tmp/adapted.sh"
 bash -n "$root/modules/security/selfsteal.sh"
 cp "$tmp/stage/upstream/"* "$dest/upstream/"
 cp "$tmp/stage/upstream.lock" "$dest/upstream.lock"
+install -m 0755 "$tmp/adapted.sh" "$dest/selfsteal.sh"
 git -C "$root" diff --stat -- tools/selfsteal
 echo "Imported $sha ($version). Review git diff and test before committing."

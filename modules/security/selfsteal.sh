@@ -5,13 +5,6 @@
 
 _reshala_ss_run() (
     umask 077
-    local dir="${SCRIPT_DIR}/tools/selfsteal" tmp
-    command -v python3 >/dev/null && command -v flock >/dev/null || {
-        printf_error "Требуются python3 и flock."; return 1;
-    }
-    mkdir -p /run/lock || return 1
-    exec 9>/run/lock/reshala-selfsteal.lock || return 1
-    flock -n 9 || { printf_error "Selfsteal: другая операция выполняется."; return 1; }
     case "${1:-}" in
         install)
             if [[ -e /opt/caddy || -e /opt/nginx-selfsteal ]] ||
@@ -34,10 +27,7 @@ _reshala_ss_run() (
             ;;
         *) return 1 ;;
     esac
-    tmp=$(mktemp /tmp/reshala-selfsteal.XXXXXXXX) || return 1
-    trap 'rm -f -- "$tmp"' EXIT
-    python3 "$dir/adapt.py" "$dir" > "$tmp" && bash -n "$tmp" || return 1
-    bash "$tmp" --caddy "$@"
+    bash "${SCRIPT_DIR}/tools/selfsteal/selfsteal.sh" --caddy "$@"
 )
 
 _reshala_ss_reality() {
