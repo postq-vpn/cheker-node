@@ -89,6 +89,10 @@ POLL_S = 3
 RESULT_POLL_S = 5
 RESULT_SETTLE_S = 30
 DEAD_STATUSES = {"No suitable probes", "Failed"}
+# Статус замера, чьи данные RIPE ещё не выдаёт: "замер существует, но
+# метаданные пока недоступны". Если он не сменился до конца ожидания - сбой
+# у RIPE Atlas, а не у нас и не у сервера.
+SYNC_STATUS = "synchronizing"
 
 # Как набирать выборку:
 #   geo    - по городам: видно, ГДЕ режут, но зондов больше и прогон дороже.
@@ -611,7 +615,10 @@ def measure(api_key, target_ip, sni, probe_ids):
     причиной, пригодной для показа пользователю. Если замер уже создан,
     причины различаются и несут его номер, чтобы случай можно было разобрать
     по логу: NO_DATA - API отвечал, но результатов нет; API_POLL - последний
-    запрос к API не удался; MSM_DEAD - RIPE сам объявил замер несостоявшимся.
+    запрос к API не удался; MSM_DEAD - RIPE сам объявил замер несостоявшимся;
+    RIPE_SYNC - RIPE так и не выдал данные замера (статус "synchronizing"):
+    сбой на их стороне, как 11.12.2026, когда API больше 11 часов не отдавал
+    ничего новее 10.12 17:11 UTC.
     """
     ids = ",".join(str(i) for i in probe_ids)
     payload = {
@@ -644,6 +651,7 @@ def measure(api_key, target_ip, sni, probe_ids):
     deadline = time.time() + MEASURE_WAIT_S
     expected = 0
     last_error = ""
+    status_name = None
     while time.time() < deadline:
         time.sleep(POLL_S)
         try:
@@ -686,6 +694,8 @@ def measure(api_key, target_ip, sni, probe_ids):
     if not results:
         if last_error:
             raise RuntimeError(f"API_POLL:{last_error}:msm={msm_id}")
+        if status_name == SYNC_STATUS:
+            raise RuntimeError(f"RIPE_SYNC:msm={msm_id}")
         raise RuntimeError(f"NO_DATA:msm={msm_id}")
     return results
 

@@ -453,6 +453,7 @@ _skynet_tspu_py() {
 #     NO_DATA:msm=<номер>                 результатов нет за время ожидания
 #     API_POLL:<ошибка>:msm=<номер>       не удалось получить результаты у API
 #     MSM_DEAD:<статус>:msm=<номер>       RIPE объявил замер несостоявшимся
+#     RIPE_SYNC:msm=<номер>               RIPE не выдал данные замера (сбой у них)
 #     CONTROL_FAILED:<промахов>/<всего>:<причина>  контроль не удался
 #     RETRY_FAILED:<промахов>/<всего>:<причина>    перепроверка не удалась
 #
@@ -522,6 +523,7 @@ _skynet_tspu_summarize_server() {
                 NO_DATA*)  echo "SKIP RIPE Atlas: нет результатов за время ожидания" ;;
                 API_POLL*) echo "SKIP RIPE Atlas: не удалось получить результаты (ошибка API)" ;;
                 MSM_DEAD*) echo "SKIP RIPE Atlas: замер не состоялся" ;;
+                RIPE_SYNC*) echo "SKIP RIPE Atlas не отдаёт данные замеров (сбой на стороне RIPE)" ;;
                 CONTROL_FAILED*)
                     counts="${reason#*:}"; counts="${counts%%:*}"
                     echo "SKIP не удалось проверить: контрольный замер не прошёл, промахнулись ${counts%/*} из ${counts#*/} зондов"
