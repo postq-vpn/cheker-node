@@ -155,6 +155,10 @@ _skynet_confirm_and_pin_host_key() {
 # должен быть проверен и явно подтверждён через _skynet_confirm_and_pin_host_key.
 _deploy_key_to_host() {
     local ip="$1" port="$2" user="$3" key_path="$4"
+    if [[ "$key_path" == *.pub || ! -s "$key_path" || ! -s "${key_path}.pub" ]]; then
+        err "Некорректная пара SSH-ключей: требуется приватный ключ и его .pub."
+        return 1
+    fi
 
     printf "   👉 %s@%s:%s... " "$user" "$ip" "$port"
     # Сначала пробуем тихо войти по ключу, вдруг доступ уже есть
@@ -167,8 +171,12 @@ _deploy_key_to_host() {
     # ВАЖНО: без IdentitiesOnly=yes — он блокирует аутентификацию паролем,
     # а ssh-copy-id должен войти паролем, чтобы скопировать ключ
     if ssh-copy-id -f -o StrictHostKeyChecking=accept-new -i "${key_path}.pub" -p "$port" "${user}@${ip}"; then
-        ok "Ключ установлен!"
-        return 0
+        if ssh -q -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -i "$key_path" -p "$port" "${user}@${ip}" exit; then
+            ok "Ключ установлен, доступ подтверждён."
+            return 0
+        fi
+        err "Ключ скопирован, но вход по нему не подтверждён. Сервер не добавлен."
+        return 1
     else
         err "Не удалось закинуть ключ."
         printf_description "Возможные причины:"
@@ -321,75 +329,57 @@ _delete_ssh_key() {
 
 # Imports an existing SSH key pair into Reshala's management using nano
 _import_ssh_key() {
+    # Выходной путь передаётся вызывающей функции через переменную Bash,
+    # без перехвата вывода интерактивного редактора.
+    local -n imported_result="$1"
+    imported_result=""
     clear
     menu_header "📥 ИМПОРТ СВОЕГО SSH КЛЮЧА"
-    echo ""
-    printf_description "Вы можете вставить содержимое вашего ПРИВАТНОГО ключа через редактор."
-    printf_description "Публичная часть (.pub) будет создана автоматически."
-    echo ""
+    printf_description "Вставьте ПРИВАТНЫЙ ключ. Публичная часть будет создана автоматически."
 
-    local key_name
-    key_name=$(ask_non_empty "Придумай имя для ключа (латиница, цифры)") || return
-    
-    # Очистка имени от мусора
-    key_name=$(echo "$key_name" | tr -cd '[:alnum:]_-')
-
-    local target_private_path="${HOME}/.ssh/reshala_imported_${key_name}"
-    local target_public_path="${target_private_path}.pub"
-
-    if [[ -f "$target_private_path" ]]; then
-        printf_warning "Ключ с таким именем уже существует."
-        if ! ask_yes_no "Перезаписать существующий ключ? (y/n): " "n"; then
+    local key_name target_private_path target_public_path tmp_dir
+    key_name=$(ask_non_empty "Придумай имя для ключа (латиница, цифры)") || return 1
+    key_name=$(printf '%s' "$key_name" | tr -cd '[:alnum:]_-')
+    if [[ -z "$key_name" ]]; then
+        printf_error "Некорректное имя ключа."
+        return 1
+    fi
+    target_private_path="${HOME}/.ssh/reshala_imported_${key_name}"
+    target_public_path="${target_private_path}.pub"
+    if [[ -e "$target_private_path" || -e "$target_public_path" ]]; then
+        if ! ask_yes_no "Ключ уже существует. Перезаписать? (y/n): " "n"; then
             printf_info "Импорт отменен."
-            sleep 1
-            return
+            return 1
         fi
     fi
 
-    # Создаем временный файл
-    local tmp_file; tmp_file=$(mktemp)
-    
-    printf_info "Сейчас откроется редактор 'nano'."
-    printf_description "1. Вставьте содержимое ПРИВАТНОГО ключа."
-    printf_description "2. Нажмите Ctrl+O, затем Enter (сохранить)."
-    printf_description "3. Нажмите Ctrl+X (выйти)."
-    echo ""
-    printf_warning "ВНИМАНИЕ: Обязательно вставляй ключ целиком, включая BEGIN/END строки."
-    
-    wait_for_enter "Нажмите Enter, чтобы открыть редактор..."
-    
-    nano "$tmp_file"
-
-    if [[ ! -s "$tmp_file" ]]; then
-        printf_error "Файл пуст. Импорт отменен."
-        rm -f "$tmp_file"
-        sleep 2
-        return
+    mkdir -p "${HOME}/.ssh" || return 1
+    tmp_dir=$(mktemp -d "${HOME}/.ssh/.reshala-import.XXXXXXXX") || return 1
+    touch "$tmp_dir/private" && chmod 600 "$tmp_dir/private" || {
+        rm -rf -- "$tmp_dir"; return 1;
+    }
+    printf_info "Откроется nano. Вставьте ключ целиком, включая BEGIN/END."
+    printf_description "Ctrl+O, Enter — сохранить; Ctrl+X — выйти."
+    if ! wait_for_enter "Нажмите Enter, чтобы открыть редактор..." ||
+       ! nano "$tmp_dir/private" ||
+       [[ ! -s "$tmp_dir/private" ]] ||
+       ! ssh-keygen -y -P '' -f "$tmp_dir/private" > "$tmp_dir/public" 2>/dev/null ||
+       [[ ! -s "$tmp_dir/public" ]]; then
+        rm -rf -- "$tmp_dir"
+        printf_error "Импорт отменен: требуется действительный приватный ключ без парольной фразы."
+        return 1
     fi
-
-    # Проверка валидности ключа перед сохранением
-    if ! ssh-keygen -y -f "$tmp_file" >/dev/null 2>&1; then
-        printf_error "Ошибка: вставлен невалидный приватный ключ или неверный формат."
-        printf_description "Reshala поддерживает форматы OpenSSH, RSA, ED25519."
-        rm -f "$tmp_file"
-        sleep 3
-        return
+    if ! chmod 644 "$tmp_dir/public" ||
+       ! mv -fT -- "$tmp_dir/private" "$target_private_path" ||
+       ! mv -fT -- "$tmp_dir/public" "$target_public_path"; then
+        rm -rf -- "$tmp_dir"
+        printf_error "Не удалось сохранить пару SSH-ключей."
+        return 1
     fi
-
-    # Перемещаем в целевую директорию
-    mkdir -p "${HOME}/.ssh"
-    mv "$tmp_file" "$target_private_path"
-    chmod 600 "$target_private_path"
-
-    # Генерируем публичную часть
-    ssh-keygen -y -f "$target_private_path" > "$target_public_path"
-    chmod 644 "$target_public_path"
-
+    rm -rf -- "$tmp_dir"
+    imported_result="$target_private_path"
     printf_ok "Ключ успешно импортирован!"
-    printf_info "Имя в системе: reshala_imported_${key_name}"
     printf_info "Путь: ${target_private_path}"
-    
-    sleep 3
 }
 
 
@@ -486,7 +476,7 @@ _show_keys_menu() {
                 printf_ok "Мастер-ключ проверен/создан."
                 sleep 1
                 ;;
-            [iI]) _import_ssh_key ;;
+            [iI]) local imported_key=""; _import_ssh_key imported_key ;;
             [dD])
                 local del_num
                 del_num=$(safe_read "Номер ключа для УДАЛЕНИЯ: ")

@@ -91,7 +91,7 @@ _skynet_add_server_wizard() {
     printf_menu_option "1" "Использовать общий Мастер-ключ"
     printf_menu_option "2" "Создать новый УНИКАЛЬНЫЙ ключ"
     printf_menu_option "3" "Выбрать из списка существующих"
-    printf_menu_option "4" "Импортировать свой ключ (путь или вставка)"
+    printf_menu_option "4" "Импортировать свой приватный ключ"
     
     local k_choice; k_choice=$(safe_read "Выбор (1-4): " "1")
     local final_key=""
@@ -107,9 +107,7 @@ _skynet_add_server_wizard() {
             final_key=$(_select_existing_ssh_key)
             ;;
         4)
-            _import_ssh_key
-            final_key=$(ls -t "${HOME}/.ssh/reshala_imported_"* 2>/dev/null | head -n1)
-            if [[ -z "$final_key" ]]; then
+            if ! _import_ssh_key final_key || [[ -z "$final_key" ]]; then
                 printf_error "Ключ не был импортирован. Отмена."
                 return
             fi
