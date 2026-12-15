@@ -94,34 +94,34 @@ if command -v docker &>/dev/null; then
     iface=$(ip -o -4 route show to default 2>/dev/null | awk '{print $5}' | head -1)
     iface=${iface:-eth0}
     after_rules="/etc/ufw/after.rules"
-    marker_start="# --- НАЧАЛО: Reshala Docker UFW Fix ---"
-    marker_end="# --- КОНЕЦ: Reshala Docker UFW Fix ---"
-    
-    # Чистим старое
-    sed -i "/${marker_start}/,/${marker_end}/d" "$after_rules"
-    
-    # Вставляем блок
-    python3 - "$after_rules" "$marker_start" "$marker_end" "$iface" <<'PYEOF'
-import sys
-rules_file, marker_s, marker_e, iface = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-with open(rules_file, 'r') as f:
+
+    # Убираем старый блок (и с прежними русскими заголовками) и вставляем новый.
+    # Блок только ASCII: ufw пишет файлы правил в ASCII и падает на кириллице.
+    # ufw-user-forward объявлен здесь: after.rules грузится раньше user.rules.
+    python3 - "$after_rules" "$iface" <<'PYEOF'
+import re, sys
+rules_file, iface = sys.argv[1], sys.argv[2]
+with open(rules_file, 'r', encoding='utf-8') as f:
     content = f.read()
+content = re.sub(r'\n*# --- (?:НАЧАЛО|BEGIN): Reshala Docker UFW Fix ---.*?# --- (?:КОНЕЦ|END): Reshala Docker UFW Fix ---\n?',
+                 '\n', content, flags=re.DOTALL)
 docker_block = f"""
-{marker_s}
+# --- BEGIN: Reshala Docker UFW Fix ---
+:ufw-user-forward - [0:0]
 :DOCKER-USER - [0:0]
 -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 -A DOCKER-USER -i {iface} -p udp -m udp --sport 53 --dport 1024:65535 -j RETURN
 -A DOCKER-USER -i {iface} -j ufw-user-forward
 -A DOCKER-USER -i {iface} -j DROP
 -A DOCKER-USER -j RETURN
-{marker_e}
+# --- END: Reshala Docker UFW Fix ---
 """
 if 'COMMIT' in content:
     idx = content.rfind('COMMIT')
     content = content[:idx] + docker_block + content[idx:]
 else:
     content += docker_block
-with open(rules_file, 'w') as f:
+with open(rules_file, 'w', encoding='utf-8') as f:
     f.write(content)
 PYEOF
     

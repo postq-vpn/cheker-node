@@ -420,14 +420,15 @@ _gwl_sync_geoblock() {
 _gwl_sync_ufw() {
     local ips=("$@")
     local before_rules="/etc/ufw/before.rules"
-    local antiddos_start="# --- НАЧАЛО: Reshala Anti-DDoS ---"
+    # Блок мог быть записан со старым русским заголовком или с новым ASCII.
+    local antiddos_start_re="# --- (НАЧАЛО|BEGIN): Reshala Anti-DDoS ---"
 
     if [[ ! -f "$before_rules" ]]; then
         debug_log "GWL_SYNC: UFW before.rules не найден, пропуск."
         return
     fi
 
-    if ! grep -q "$antiddos_start" "$before_rules" 2>/dev/null; then
+    if ! grep -qE "$antiddos_start_re" "$before_rules" 2>/dev/null; then
         debug_log "GWL_SYNC: Anti-DDoS блок в UFW не настроен, пропуск."
         return
     fi
@@ -435,10 +436,10 @@ _gwl_sync_ufw() {
     # Удаляем старые whitelist-записи
     run_cmd python3 - <<'PYEOF'
 import re
-with open('/etc/ufw/before.rules', 'r') as f:
+with open('/etc/ufw/before.rules', 'r', encoding='utf-8') as f:
     content = f.read()
 content = re.sub(r'# Whitelist: [^\n]+\n-A ufw-before-input -s [^\n]+ -j ACCEPT\n', '', content)
-with open('/etc/ufw/before.rules', 'w') as f:
+with open('/etc/ufw/before.rules', 'w', encoding='utf-8') as f:
     f.write(content)
 PYEOF
 
@@ -450,14 +451,14 @@ PYEOF
 
     if [[ -n "$wl_lines" ]]; then
         run_cmd python3 - "$wl_lines" <<'PYEOF'
-import sys
+import re, sys
 wl = sys.argv[1]
-with open('/etc/ufw/before.rules', 'r') as f:
+with open('/etc/ufw/before.rules', 'r', encoding='utf-8') as f:
     content = f.read()
-target = '# --- НАЧАЛО: Reshala Anti-DDoS ---'
-if target in content:
-    content = content.replace(target, wl.replace('\\n', '\n') + target, 1)
-    with open('/etc/ufw/before.rules', 'w') as f:
+m = re.search(r'# --- (?:НАЧАЛО|BEGIN): Reshala Anti-DDoS ---', content)
+if m:
+    content = content[:m.start()] + wl.replace('\\n', '\n') + content[m.start():]
+    with open('/etc/ufw/before.rules', 'w', encoding='utf-8') as f:
         f.write(content)
 PYEOF
     fi

@@ -1168,20 +1168,21 @@ _geo_insert_ufw_rule() {
     run_cmd python3 - <<PYEOF
 import re
 
-with open('$before_rules', 'r') as f:
+with open('$before_rules', 'r', encoding='utf-8') as f:
     content = f.read()
 
+# Блок только ASCII: ufw пишет файлы правил в ASCII и падает на кириллице.
 geo_block = """
-# --- НАЧАЛО: Reshala Geo-Block ---
-# Блокировка по странам (новые соединения, исключая loopback и белый список)
+# --- BEGIN: Reshala Geo-Block ---
+# Block by country (new connections, except loopback and whitelist)
 -A ufw-before-input ! -i lo -m set --match-set ${GEO_IPSET_NAME} src -m set ! --match-set reshala_geo_whitelist src -m conntrack --ctstate NEW -j DROP
-# --- КОНЕЦ: Reshala Geo-Block ---
+# --- END: Reshala Geo-Block ---
 """
 
 target = ':ufw-before-input - [0:0]'
 if target in content:
     content = content.replace(target, target + geo_block, 1)
-    with open('$before_rules', 'w') as f:
+    with open('$before_rules', 'w', encoding='utf-8') as f:
         f.write(content)
 
 PYEOF
@@ -1193,10 +1194,10 @@ _geo_remove_ufw_rule() {
 
     run_cmd python3 - <<'PYEOF'
 import re
-with open('/etc/ufw/before.rules', 'r') as f:
+with open('/etc/ufw/before.rules', 'r', encoding='utf-8') as f:
     content = f.read()
-content = re.sub(r'\n# --- НАЧАЛО: Reshala Geo-Block ---.*?# --- КОНЕЦ: Reshala Geo-Block ---\n', '', content, flags=re.DOTALL)
-with open('/etc/ufw/before.rules', 'w') as f:
+content = re.sub(r'\n# --- (?:НАЧАЛО|BEGIN): Reshala Geo-Block ---.*?# --- (?:КОНЕЦ|END): Reshala Geo-Block ---\n', '', content, flags=re.DOTALL)
+with open('/etc/ufw/before.rules', 'w', encoding='utf-8') as f:
     f.write(content)
 PYEOF
 }

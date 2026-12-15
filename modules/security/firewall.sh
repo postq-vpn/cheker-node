@@ -467,8 +467,10 @@ _firewall_delete_rule() {
 #            ANTI-DDOS ЛИМИТЫ (CONN/RATE в before.rules)       #
 # ============================================================ #
 
-ANTIDDOS_MARKER_START="# --- НАЧАЛО: Reshala Anti-DDoS ---"
-ANTIDDOS_MARKER_END="# --- КОНЕЦ: Reshala Anti-DDoS ---"
+# Заголовки блока в before.rules — только ASCII: ufw пишет файлы правил в ASCII
+# и падает на кириллице. Шаблоны ниже находят и старые русские заголовки.
+ANTIDDOS_MARKER_START_RE='# --- (НАЧАЛО|BEGIN): Reshala Anti-DDoS ---'
+ANTIDDOS_MARKER_END_RE='# --- (КОНЕЦ|END): Reshala Anti-DDoS ---'
 
 _firewall_antiddos_menu() {
     while true; do
@@ -479,7 +481,7 @@ _firewall_antiddos_menu() {
 
         # Показываем текущие лимиты
         local before_rules="/etc/ufw/before.rules"
-        if [[ -f "$before_rules" ]] && grep -q "$ANTIDDOS_MARKER_START" "$before_rules"; then
+        if [[ -f "$before_rules" ]] && grep -qE "$ANTIDDOS_MARKER_START_RE" "$before_rules"; then
             local conn_limit rate_limit
             conn_limit=$(grep "connlimit-above" "$before_rules" | head -1 | grep -oP '\d+' | tail -1)
             rate_limit=$(grep "hashlimit-above" "$before_rules" | head -1 | grep -oP '[0-9]+/sec' | head -1)
@@ -517,7 +519,7 @@ _firewall_antiddos_menu() {
                 ;;
             3)
                 if [[ -f "$before_rules" ]]; then
-                    sed -n "/${ANTIDDOS_MARKER_START}/,/${ANTIDDOS_MARKER_END}/p" "$before_rules"
+                    sed -nE "/${ANTIDDOS_MARKER_START_RE}/,/${ANTIDDOS_MARKER_END_RE}/p" "$before_rules"
                     ret=0
                 else
                     warn "Файл before.rules не найден."
@@ -567,11 +569,11 @@ conn = sys.argv[2]
 rate = sys.argv[3]
 wl = sys.argv[4] if len(sys.argv) > 4 else ""
 
-with open(rules_file, 'r') as f:
+with open(rules_file, 'r', encoding='utf-8') as f:
     content = f.read()
 
 block = f"""
-{wl}# --- НАЧАЛО: Reshala Anti-DDoS ---
+{wl}# --- BEGIN: Reshala Anti-DDoS ---
 # CONN limit: max {conn} connections per IP
 -A ufw-before-input -p tcp --syn -m connlimit --connlimit-above {conn} --connlimit-mask 32 -j DROP
 # RATE limit: max {rate} packets/sec per IP
@@ -579,13 +581,13 @@ block = f"""
 # ICMP flood protection
 -A ufw-before-input -p icmp --icmp-type echo-request -m limit --limit 1/s --limit-burst 4 -j ACCEPT
 -A ufw-before-input -p icmp --icmp-type echo-request -j DROP
-# --- КОНЕЦ: Reshala Anti-DDoS ---
+# --- END: Reshala Anti-DDoS ---
 """
 
 target = ':ufw-before-input - [0:0]'
 if target in content:
     content = content.replace(target, target + block, 1)
-    with open(rules_file, 'w') as f:
+    with open(rules_file, 'w', encoding='utf-8') as f:
         f.write(content)
     print("OK")
 else:
@@ -607,12 +609,12 @@ _antiddos_remove_block() {
 
     run_cmd python3 - <<'PYEOF'
 import re
-with open('/etc/ufw/before.rules', 'r') as f:
+with open('/etc/ufw/before.rules', 'r', encoding='utf-8') as f:
     content = f.read()
-content = re.sub(r'\n# --- НАЧАЛО: Reshala Anti-DDoS ---.*?# --- КОНЕЦ: Reshala Anti-DDoS ---\n', '', content, flags=re.DOTALL)
+content = re.sub(r'\n# --- (?:НАЧАЛО|BEGIN): Reshala Anti-DDoS ---.*?# --- (?:КОНЕЦ|END): Reshala Anti-DDoS ---\n', '', content, flags=re.DOTALL)
 # Also remove whitelist entries above it
 content = re.sub(r'# Whitelist: [^\n]+\n-A ufw-before-input -s [^\n]+ -j ACCEPT\n', '', content)
-with open('/etc/ufw/before.rules', 'w') as f:
+with open('/etc/ufw/before.rules', 'w', encoding='utf-8') as f:
     f.write(content)
 PYEOF
 }
@@ -638,44 +640,39 @@ _firewall_fix_docker_ufw() {
     # 2. Добавляем правила в /etc/ufw/after.rules для DOCKER-USER chain
     # Эти правила выживают после ufw reset и не затрагиваются обычными правилами UFW
     local after_rules="/etc/ufw/after.rules"
-    local marker_start="# --- НАЧАЛО: Reshala Docker UFW Fix ---"
-    local marker_end="# --- КОНЕЦ: Reshala Docker UFW Fix ---"
 
     # Определяем имя основного интерфейса
     local iface
     iface=$(ip -o -4 route show to default 2>/dev/null | awk '{print $5}' | head -1)
     iface=${iface:-eth0}
 
-    if [[ -f "$after_rules" ]] && grep -q "$marker_start" "$after_rules"; then
+    if [[ -f "$after_rules" ]] && grep -q "Reshala Docker UFW Fix" "$after_rules"; then
         info "Блок Docker UFW Fix уже существует в after.rules. Обновляю..."
-        run_cmd python3 - <<PYEOF
-import re
-with open('${after_rules}', 'r') as f:
-    content = f.read()
-content = re.sub(r'\n${marker_start}.*?${marker_end}\n', '', content, flags=re.DOTALL)
-with open('${after_rules}', 'w') as f:
-    f.write(content)
-PYEOF
     fi
 
-    # Вставляем блок перед последним COMMIT в after.rules
-    run_cmd python3 - "$after_rules" "$marker_start" "$marker_end" "$iface" <<'PYEOF'
-import sys
-rules_file, marker_s, marker_e, iface = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-with open(rules_file, 'r') as f:
+    # Убираем старый блок (и с прежними русскими заголовками) и вставляем новый
+    # перед последним COMMIT. Блок только ASCII: ufw пишет файлы правил в ASCII и
+    # падает на кириллице. ufw-user-forward объявлен здесь: after.rules грузится
+    # раньше user.rules, без объявления ufw-init не поднимает файрвол.
+    run_cmd python3 - "$after_rules" "$iface" <<'PYEOF'
+import re, sys
+rules_file, iface = sys.argv[1], sys.argv[2]
+with open(rules_file, 'r', encoding='utf-8') as f:
     content = f.read()
+content = re.sub(r'\n*# --- (?:НАЧАЛО|BEGIN): Reshala Docker UFW Fix ---.*?# --- (?:КОНЕЦ|END): Reshala Docker UFW Fix ---\n?',
+                 '\n', content, flags=re.DOTALL)
 
 docker_block = f"""
-{marker_s}
-# Эти правила заставляют Docker-трафик проходить через фильтрацию UFW.
-# Теперь команды типа 'ufw route allow/deny' будут корректно работать для контейнеров.
+# --- BEGIN: Reshala Docker UFW Fix ---
+# Route Docker traffic through UFW so 'ufw route allow/deny' works for containers.
+:ufw-user-forward - [0:0]
 :DOCKER-USER - [0:0]
 -A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN
 -A DOCKER-USER -i {iface} -p udp -m udp --sport 53 --dport 1024:65535 -j RETURN
 -A DOCKER-USER -i {iface} -j ufw-user-forward
 -A DOCKER-USER -i {iface} -j DROP
 -A DOCKER-USER -j RETURN
-{marker_e}
+# --- END: Reshala Docker UFW Fix ---
 """
 
 # Вставляем перед последней строкой COMMIT
@@ -685,7 +682,7 @@ if 'COMMIT' in content:
 else:
     content += docker_block
 
-with open(rules_file, 'w') as f:
+with open(rules_file, 'w', encoding='utf-8') as f:
     f.write(content)
 print('OK')
 PYEOF
